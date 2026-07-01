@@ -1,0 +1,250 @@
+# Smart E-Shop — Database ERD & Architecture Diagrams
+
+---
+
+## 1. ER Diagram (Mermaid)
+
+```mermaid
+erDiagram
+    USERS {
+        bigint id PK
+        varchar full_name
+        varchar email UK
+        varchar password
+        varchar phone
+        varchar address
+        enum role "CUSTOMER|STAFF|MANAGER"
+        boolean enabled
+        int failed_attempts
+        datetime lock_time
+        datetime created_at
+        datetime updated_at
+    }
+
+    CATEGORIES {
+        bigint id PK
+        varchar name UK
+        varchar description
+    }
+
+    PRODUCTS {
+        bigint id PK
+        varchar name
+        text description
+        decimal price
+        int stock_quantity
+        varchar image_url
+        varchar brand
+        boolean is_deleted
+        bigint category_id FK
+        datetime created_at
+        datetime updated_at
+    }
+
+    ORDERS {
+        bigint id PK
+        bigint user_id FK
+        enum status "PENDING_PAYMENT|PAID|PROCESSING|SHIPPED|DELIVERED|CANCELLED|PAYMENT_FAILED"
+        decimal total_amount
+        varchar shipping_address
+        varchar payment_method
+        varchar note
+        datetime created_at
+        datetime updated_at
+    }
+
+    ORDER_ITEMS {
+        bigint id PK
+        bigint order_id FK
+        bigint product_id FK
+        int quantity
+        decimal unit_price
+        varchar product_name_snapshot
+    }
+
+    CARTS {
+        bigint id PK
+        bigint user_id FK "UK"
+        datetime updated_at
+    }
+
+    CART_ITEMS {
+        bigint id PK
+        bigint cart_id FK
+        bigint product_id FK
+        int quantity
+    }
+
+    USERS ||--o{ ORDERS : "places"
+    USERS ||--o| CARTS : "has"
+    ORDERS ||--|{ ORDER_ITEMS : "contains"
+    PRODUCTS ||--o{ ORDER_ITEMS : "ordered in"
+    PRODUCTS ||--o{ CART_ITEMS : "in cart"
+    CARTS ||--|{ CART_ITEMS : "has"
+    CATEGORIES ||--o{ PRODUCTS : "categorizes"
+```
+
+---
+
+## 2. System Architecture Diagram (Layered)
+
+```mermaid
+graph TB
+    subgraph CLIENT["🌐 Client Layer"]
+        BROWSER["Web Browser / Postman"]
+    end
+
+    subgraph GATEWAY["🔀 API Gateway"]
+        LB["Load Balancer\n(Nginx)"]
+    end
+
+    subgraph SPRING["⚙️ Spring Boot Application Layer"]
+        direction TB
+        CTRL["Controller Layer\n@RestController\nInput validation (@Valid)"]
+        SEC["Security Layer\nJWT Filter → SecurityConfig\nRBAC (@PreAuthorize)"]
+        SVC["Service Layer\n@Service + @Transactional\nBusiness Logic"]
+        REPO["Repository Layer\n@Repository\nJPA + JOIN FETCH + @EntityGraph"]
+    end
+
+    subgraph DATA["🗄️ Data Layer"]
+        DB["MySQL 8\n(Master + Read Replica)\nIndexed Tables"]
+    end
+
+    subgraph CROSSCUT["🔧 Cross-cutting Concerns"]
+        EXC["GlobalExceptionHandler\n@RestControllerAdvice"]
+        LOG["SLF4J + Logback\nStructured JSON Logging"]
+    end
+
+    BROWSER -->|"HTTPS + JWT"| LB
+    LB --> SEC
+    SEC --> CTRL
+    CTRL --> SVC
+    SVC --> REPO
+    REPO -->|"HikariCP Pool\nSQL + JDBC"| DB
+
+    CTRL -.->|"exception"| EXC
+    SVC -.->|"exception"| EXC
+    REPO -.->|"exception"| EXC
+    CTRL -.-> LOG
+    SVC -.-> LOG
+
+    style SPRING fill:#1a2a3a,stroke:#4a90d9
+    style DATA fill:#1a3a1a,stroke:#4aaa4a
+    style CROSSCUT fill:#2a1a2a,stroke:#aa4aaa
+```
+
+---
+
+## 3. Security Flow Diagram
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant F as JwtAuthFilter
+    participant S as SecurityConfig
+    participant Ctrl as Controller
+    participant Svc as Service
+
+    C->>F: Request + "Authorization: Bearer <token>"
+    F->>F: Extract token from header
+    F->>F: JwtProvider.validateToken(token)
+    
+    alt Token Valid
+        F->>F: Extract email from token
+        F->>F: Load UserDetails (email → DB)
+        F->>F: Set SecurityContext Authentication
+        F->>S: Continue filter chain
+        S->>S: Check requestMatchers rules
+        alt Role matches endpoint
+            S->>Ctrl: Forward request
+            Ctrl->>Svc: Process business logic
+            Svc-->>Ctrl: Result
+            Ctrl-->>C: 200 OK + Response Body
+        else Role insufficient
+            S-->>C: 403 Forbidden
+        end
+    else Token Invalid/Expired
+        F->>F: Log warning (no info leak)
+        F->>S: Continue (no auth set)
+        S-->>C: 401 Unauthorized
+    end
+```
+
+---
+
+## 4. Order Checkout Flow (Transaction)
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant OC as OrderController
+    participant OS as OrderService
+    participant DB as Database (MySQL)
+
+    C->>OC: POST /api/v1/orders {items, address, paymentMethod}
+    OC->>OS: placeOrder(email, request)
+    
+    OS->>DB: BEGIN TRANSACTION
+    OS->>DB: findByIdWithCategory(productId) × N items
+    
+    loop For each item
+        OS->>OS: Check stockQuantity >= requested
+        alt Insufficient stock
+            OS-->>OC: throw BusinessException(INSUFFICIENT_STOCK)
+            DB-->>OS: ROLLBACK
+            OC-->>C: 400 Bad Request
+        end
+    end
+
+    OS->>DB: INSERT INTO orders (...)
+    OS->>DB: INSERT INTO order_items (...) × N
+    OS->>DB: UPDATE products SET stock_quantity = stock_quantity - qty × N
+    OS->>DB: COMMIT
+
+    OS-->>OC: OrderResponse
+    OC-->>C: 201 Created + Order details
+```
+
+---
+
+## 5. Use Case Diagram
+
+```mermaid
+graph LR
+    subgraph ACTORS["Actors"]
+        G(["👤 Guest"])
+        C(["🛒 Customer"])
+        S(["👨‍💼 Staff"])
+        M(["👔 Manager"])
+    end
+
+    subgraph PUBLIC["Public Portal"]
+        R["Register\nFR-001"]
+        L["Login\nFR-002"]
+        VP["View Products\nFR-004"]
+        SP["Search Products\nFR-005"]
+    end
+
+    subgraph CZONE["Customer Zone"]
+        CART["Shopping Cart\nFR-006"]
+        CO["Checkout\nFR-007"]
+        OH["Order History\nFR-008"]
+        PAY["Payment\nFR-009"]
+    end
+
+    subgraph ADMIN["Admin Portal"]
+        PC["Product CRUD\nFR-010"]
+        DASH["Dashboard\nFR-011"]
+        REV["Revenue Stats\nFR-012"]
+        ROLE["Role Mgmt\nFR-013"]
+        AO["Manage Orders\nFR-008"]
+    end
+
+    G --> R & L & VP & SP
+    C --> VP & SP & CART & CO & OH & PAY
+    S --> L & PC & DASH
+    M --> L & PC & DASH & REV & ROLE & AO
+
+    CO -->|"include"| CART
+    CO -->|"include"| PAY
+```

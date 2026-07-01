@@ -1,0 +1,844 @@
+# SOFTWARE REQUIREMENT SPECIFICATION (SRS)
+## Smart E-Shop (Shop AI)
+### Version 1.0 | IEEE 830 Standard
+
+---
+
+| Field | Detail |
+|---|---|
+| **Project Name** | Smart E-Shop (Shop AI) |
+| **Client** | TechNova Electronics Retail Co. |
+| **Domain** | E-Commerce / Online Retail |
+| **Document Version** | 1.0 |
+| **Status** | Draft – Pending Review |
+| **Author** | Senior Business Analyst |
+| **Date** | 2026-06-30 |
+| **Target Technology** | Spring Boot REST API, PostgreSQL / MySQL |
+
+---
+
+## TABLE OF CONTENTS
+
+1. [Stakeholder Analysis](#1-stakeholder-analysis)
+2. [Actor Identification](#2-actor-identification)
+3. [Functional Requirements (FR)](#3-functional-requirements)
+4. [Non-Functional Requirements (NFR)](#4-non-functional-requirements)
+5. [System Scope](#5-system-scope)
+6. [System Overview](#6-system-overview)
+7. [Use Case Design](#7-use-case-design)
+8. [UML Use Case Diagram (Mermaid)](#8-uml-use-case-diagram)
+
+---
+
+## 1. STAKEHOLDER ANALYSIS
+
+> [!NOTE]
+> Stakeholder Analysis giúp xác định các bên liên quan, vai trò, mục tiêu và quyền lợi trong hệ thống Smart E-Shop.
+
+### 1.1 Stakeholder Table
+
+| # | Stakeholder | Vai Trò | Mục Tiêu | Quyền Lợi |
+|---|---|---|---|---|
+| 1 | **Customer (Khách hàng)** | Người dùng cuối mua sắm trực tuyến | Tìm kiếm, mua sắm thiết bị điện tử nhanh chóng, an toàn, tiện lợi | Trải nghiệm mua sắm mượt mà, bảo mật thông tin cá nhân & thanh toán, nhận đơn hàng đúng hạn |
+| 2 | **Staff – Warehouse (Nhân viên kho)** | Quản lý danh mục sản phẩm | Thêm, sửa, xóa sản phẩm; cập nhật tồn kho nhanh chóng | Công cụ quản lý sản phẩm đơn giản, hiệu quả, không cần thao tác Excel thủ công |
+| 3 | **Manager (Quản lý)** | Giám sát hoạt động kinh doanh & phân quyền nhân viên | Xem báo cáo doanh thu, quản lý hiệu suất nhân viên, phân quyền hệ thống | Dashboard thống kê trực quan, đầy đủ dữ liệu ra quyết định kinh doanh |
+| 4 | **System Administrator (Sysadmin)** | Vận hành & bảo trì hạ tầng hệ thống | Đảm bảo hệ thống hoạt động ổn định 24/7, bảo mật, có thể mở rộng | Hệ thống dễ bảo trì, logging đầy đủ, kiến trúc rõ ràng, khả năng scale ngang |
+| 5 | **TechNova (Business Owner)** | Chủ đầu tư – Khách hàng dự án | Số hóa quy trình bán hàng, tăng doanh thu, giảm chi phí vận hành thủ công | ROI cao, hệ thống chạy ổn định, chi phí vận hành thấp, dễ mở rộng tính năng |
+
+---
+
+## 2. ACTOR IDENTIFICATION
+
+> [!NOTE]
+> Actors là các thực thể tương tác trực tiếp với hệ thống. Được phân theo vai trò và phạm vi quyền hạn.
+
+### 2.1 Actor Table
+
+| Actor | Description | Permissions |
+|---|---|---|
+| **Guest (Khách vãng lai)** | Người dùng chưa đăng nhập, chỉ có thể xem thông tin sản phẩm | `READ` product catalog, `REGISTER`, `LOGIN` |
+| **Customer (Khách hàng)** | Người dùng đã đăng ký & đăng nhập vào hệ thống | `READ` products, `WRITE` cart, `CREATE` order, `READ` own order history, `UPDATE` own profile |
+| **STAFF (Nhân viên kho)** | Nhân viên nội bộ được cấp quyền truy cập Admin Portal | `CREATE` product, `READ` product, `UPDATE` product, `DELETE` product *(product scope only)* |
+| **MANAGER (Quản lý)** | Cán bộ quản lý cấp cao có quyền hạn mở rộng trong Admin Portal | All STAFF permissions + `READ` revenue statistics, `MANAGE` user roles & staff accounts, `VIEW` all orders |
+| **SYSTEM (Hệ thống nội bộ)** | Tiến trình tự động như job scheduler, notification service | `PROCESS` payments, `SEND` notifications, `GENERATE` reports |
+
+### 2.2 Role Hierarchy
+
+```
+MANAGER
+  └── STAFF
+        └── CUSTOMER
+              └── GUEST
+```
+
+> [!IMPORTANT]
+> **Phân tách Admin Portal**: Customer tuyệt đối KHÔNG có quyền truy cập vào `/admin/**`. Phân quyền được thực thi ở tầng Security Filter Chain (Spring Security).
+
+---
+
+## 3. FUNCTIONAL REQUIREMENTS
+
+> [!NOTE]
+> Mỗi Functional Requirement được định nghĩa theo chuẩn IEEE 830 với ID, mô tả, actor, mức độ ưu tiên và tiêu chí nghiệm thu.
+
+---
+
+### FR-001 — User Registration
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-001 |
+| **Requirement Name** | User Registration (Đăng ký tài khoản) |
+| **Description** | Hệ thống cho phép Guest đăng ký tài khoản Customer mới bằng email, mật khẩu và thông tin cá nhân cơ bản. Hệ thống phải xác thực tính hợp lệ của dữ liệu đầu vào và đảm bảo email không trùng lặp. |
+| **Actor** | Guest |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ Guest nhập `fullName`, `email`, `password`, `phone`, `address` → hệ thống validate → tạo account thành công <br> ✅ Password phải được hash (BCrypt) trước khi lưu vào DB <br> ✅ Email đã tồn tại → trả về lỗi `409 Conflict` với message rõ ràng <br> ✅ Input không hợp lệ (email sai format, password < 8 ký tự) → `400 Bad Request` <br> ✅ Đăng ký thành công → trả về `201 Created` + thông tin user (không bao gồm password) |
+
+---
+
+### FR-002 — User Login
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-002 |
+| **Requirement Name** | User Login (Đăng nhập) |
+| **Description** | Hệ thống cho phép Customer, Staff và Manager đăng nhập bằng email và mật khẩu. Sau khi xác thực thành công, hệ thống cấp phát JWT Access Token và Refresh Token. |
+| **Actor** | Customer, Staff, Manager |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ Nhập đúng email + password → trả về `200 OK` + `{ accessToken, refreshToken, expiresIn }` <br> ✅ Sai password → `401 Unauthorized` <br> ✅ Tài khoản bị khóa → `403 Forbidden` + message rõ ràng <br> ✅ Access Token có thời hạn 15 phút; Refresh Token 7 ngày <br> ✅ Brute-force protection: khóa tài khoản sau 5 lần sai liên tiếp |
+
+---
+
+### FR-003 — Authentication & Token Management
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-003 |
+| **Requirement Name** | Authentication & JWT Token Management |
+| **Description** | Hệ thống sử dụng JWT (JSON Web Token) làm cơ chế xác thực stateless. Mọi API được bảo vệ phải kiểm tra tính hợp lệ của token trước khi xử lý request. Hệ thống hỗ trợ refresh token để cấp lại access token mới. |
+| **Actor** | Customer, Staff, Manager, SYSTEM |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ Mọi request tới protected endpoint phải gửi kèm `Authorization: Bearer <token>` <br> ✅ Token hết hạn → `401 Unauthorized` kèm `error: "TOKEN_EXPIRED"` <br> ✅ Token không hợp lệ / bị giả mạo → `401 Unauthorized` <br> ✅ `POST /api/auth/refresh` với valid Refresh Token → trả về Access Token mới <br> ✅ `POST /api/auth/logout` → blacklist Refresh Token (Redis cache) |
+
+---
+
+### FR-004 — View Product
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-004 |
+| **Requirement Name** | View Product (Xem sản phẩm) |
+| **Description** | Hệ thống hiển thị danh sách sản phẩm điện tử (điện thoại, laptop, v.v.) với thông tin đầy đủ: tên, mô tả, giá, hình ảnh, số lượng tồn kho, danh mục. Hỗ trợ phân trang và lọc theo danh mục. |
+| **Actor** | Guest, Customer |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ `GET /api/products?page=0&size=20&category=laptop` → trả về danh sách sản phẩm có phân trang <br> ✅ `GET /api/products/{id}` → trả về chi tiết 1 sản phẩm <br> ✅ Sản phẩm hết hàng vẫn hiển thị nhưng flag `inStock: false` <br> ✅ Response time < 200ms với data đã được cache (Redis) <br> ✅ Không yêu cầu đăng nhập (public API) |
+
+---
+
+### FR-005 — Search Product
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-005 |
+| **Requirement Name** | Search Product (Tìm kiếm sản phẩm) |
+| **Description** | Hệ thống cung cấp chức năng tìm kiếm sản phẩm theo từ khóa (tên, thương hiệu), lọc theo giá, danh mục, sắp xếp theo giá hoặc tên. |
+| **Actor** | Guest, Customer |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ `GET /api/products/search?q=iphone&minPrice=5000000&maxPrice=30000000&sortBy=price&order=asc` <br> ✅ Tìm kiếm không phân biệt hoa/thường <br> ✅ Từ khóa rỗng → trả về toàn bộ sản phẩm (có phân trang) <br> ✅ Không tìm thấy kết quả → `200 OK` với `data: []` và `total: 0` <br> ✅ Sử dụng Full-Text Search hoặc LIKE query với index tối ưu |
+
+---
+
+### FR-006 — Shopping Cart
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-006 |
+| **Requirement Name** | Shopping Cart Management (Quản lý giỏ hàng) |
+| **Description** | Khách hàng đã đăng nhập có thể thêm sản phẩm vào giỏ hàng, chỉnh sửa số lượng, xóa sản phẩm khỏi giỏ hàng. Giỏ hàng được lưu trữ theo user và tồn tại xuyên suốt phiên. |
+| **Actor** | Customer |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ `POST /api/cart/items` → thêm sản phẩm vào giỏ hàng <br> ✅ `PUT /api/cart/items/{productId}` → cập nhật số lượng <br> ✅ `DELETE /api/cart/items/{productId}` → xóa sản phẩm khỏi giỏ <br> ✅ `GET /api/cart` → xem giỏ hàng hiện tại (kèm tổng tiền) <br> ✅ Số lượng thêm vượt tồn kho → `400 Bad Request` kèm `error: "INSUFFICIENT_STOCK"` <br> ✅ Chưa đăng nhập → redirect về trang login (`401 Unauthorized`) |
+
+---
+
+### FR-007 — Checkout
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-007 |
+| **Requirement Name** | Checkout (Đặt hàng & Thanh toán) |
+| **Description** | Customer xác nhận đơn hàng từ giỏ hàng, nhập địa chỉ giao hàng, chọn phương thức thanh toán và xác nhận đặt hàng. Hệ thống kiểm tra tồn kho, tạo đơn hàng và khởi tạo luồng thanh toán. |
+| **Actor** | Customer |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ Customer xác nhận giỏ hàng → nhập shipping address → chọn payment method → xác nhận → tạo Order <br> ✅ Trước khi tạo order: kiểm tra lại tồn kho tất cả sản phẩm trong giỏ <br> ✅ Tạo order thành công → giảm số lượng tồn kho tương ứng (inventory update trong transaction) <br> ✅ Trả về `Order ID` và trạng thái ban đầu `PENDING_PAYMENT` <br> ✅ Giỏ hàng được xóa sau khi checkout thành công |
+
+---
+
+### FR-008 — Order Management
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-008 |
+| **Requirement Name** | Order Management (Quản lý đơn hàng) |
+| **Description** | Customer có thể xem lịch sử đơn hàng của mình. Manager có thể xem tất cả đơn hàng trong hệ thống và cập nhật trạng thái đơn hàng. |
+| **Actor** | Customer, Manager |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ `GET /api/orders` (Customer) → danh sách đơn hàng của user đó, có phân trang <br> ✅ `GET /api/orders/{orderId}` → chi tiết đơn hàng (chỉ xem của chính mình) <br> ✅ `GET /api/admin/orders` (Manager) → toàn bộ đơn hàng trong hệ thống, filter theo status <br> ✅ `PUT /api/admin/orders/{orderId}/status` (Manager) → cập nhật trạng thái đơn hàng <br> ✅ Order status flow: `PENDING_PAYMENT` → `PAID` → `PROCESSING` → `SHIPPED` → `DELIVERED` / `CANCELLED` |
+
+---
+
+### FR-009 — Payment Processing
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-009 |
+| **Requirement Name** | Payment Processing (Xử lý thanh toán) |
+| **Description** | Hệ thống xử lý thanh toán trực tuyến thông qua các phương thức: COD (tiền mặt khi nhận hàng), Bank Transfer, và tích hợp Payment Gateway (VNPay / MoMo). |
+| **Actor** | Customer, SYSTEM |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ Hỗ trợ COD: Order được tạo với status `PENDING_PAYMENT`, xác nhận khi giao hàng <br> ✅ Bank Transfer: Hệ thống tạo mã QR / thông tin chuyển khoản, Customer upload biên lai <br> ✅ Online Payment Gateway: Redirect sang VNPay / MoMo, nhận callback webhook <br> ✅ Thanh toán thành công → Order status cập nhật thành `PAID` <br> ✅ Thanh toán thất bại → Order status `PAYMENT_FAILED`, inventory được hoàn lại <br> ✅ Toàn bộ transaction thanh toán được log đầy đủ |
+
+---
+
+### FR-010 — Product CRUD (Admin)
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-010 |
+| **Requirement Name** | Product CRUD Management (Quản lý sản phẩm – Admin) |
+| **Description** | Staff có quyền thực hiện đầy đủ CRUD operations trên sản phẩm trong Admin Portal. Bao gồm quản lý danh mục, hình ảnh sản phẩm, giá bán và tồn kho. |
+| **Actor** | Staff, Manager |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ `POST /api/admin/products` → tạo sản phẩm mới với đầy đủ thông tin <br> ✅ `GET /api/admin/products` → danh sách toàn bộ sản phẩm (kể cả ẩn) <br> ✅ `PUT /api/admin/products/{id}` → cập nhật thông tin sản phẩm <br> ✅ `DELETE /api/admin/products/{id}` → xóa mềm (soft delete, flag `isDeleted = true`) <br> ✅ Upload hình ảnh sản phẩm (multipart/form-data), lưu vào Cloud Storage <br> ✅ Validate: tên bắt buộc, giá > 0, tồn kho >= 0 |
+
+---
+
+### FR-011 — Admin Dashboard
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-011 |
+| **Requirement Name** | Admin Dashboard (Bảng điều khiển quản trị) |
+| **Description** | Cung cấp giao diện tổng quan cho Staff và Manager với các chỉ số KPI quan trọng: tổng sản phẩm, tổng đơn hàng hôm nay, doanh thu tháng này, số khách hàng mới. |
+| **Actor** | Staff, Manager |
+| **Priority** | 🟡 Should Have |
+| **Acceptance Criteria** | ✅ `GET /api/admin/dashboard/summary` → trả về các chỉ số KPI: `totalProducts`, `todayOrders`, `monthlyRevenue`, `newCustomers` <br> ✅ Dữ liệu dashboard được cache và làm mới mỗi 5 phút <br> ✅ Staff chỉ xem được tổng sản phẩm; Manager xem được toàn bộ KPI <br> ✅ Response time < 300ms |
+
+---
+
+### FR-012 — Revenue Statistics
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-012 |
+| **Requirement Name** | Revenue Statistics (Thống kê doanh thu) |
+| **Description** | Manager có thể xem báo cáo thống kê doanh thu theo ngày, tháng, năm; top sản phẩm bán chạy; doanh thu theo danh mục. |
+| **Actor** | Manager |
+| **Priority** | 🟡 Should Have |
+| **Acceptance Criteria** | ✅ `GET /api/admin/statistics/revenue?period=monthly&year=2025` → doanh thu từng tháng <br> ✅ `GET /api/admin/statistics/top-products?limit=10` → top 10 sản phẩm bán chạy <br> ✅ `GET /api/admin/statistics/revenue-by-category` → doanh thu theo danh mục <br> ✅ Chỉ Manager (role = `MANAGER`) mới truy cập được <br> ✅ Hỗ trợ export CSV / PDF (Phase 2) |
+
+---
+
+### FR-013 — Role Management
+
+| Field | Detail |
+|---|---|
+| **ID** | FR-013 |
+| **Requirement Name** | Role & Permission Management (Quản lý phân quyền) |
+| **Description** | Manager có thể quản lý tài khoản nhân viên: tạo tài khoản Staff, gán / thu hồi role, kích hoạt / vô hiệu hóa tài khoản. |
+| **Actor** | Manager |
+| **Priority** | 🔴 Must Have |
+| **Acceptance Criteria** | ✅ `POST /api/admin/users` (Manager) → tạo tài khoản Staff mới <br> ✅ `PUT /api/admin/users/{id}/role` → gán role: `STAFF` hoặc `MANAGER` <br> ✅ `PUT /api/admin/users/{id}/status` → kích hoạt / khóa tài khoản <br> ✅ `GET /api/admin/users` → danh sách toàn bộ staff accounts <br> ✅ Manager không thể tự thay đổi role của chính mình <br> ✅ Mọi thay đổi phân quyền được audit log |
+
+---
+
+## 4. NON-FUNCTIONAL REQUIREMENTS
+
+---
+
+### 4.1 Security Requirements (NFR-SEC)
+
+| ID | Requirement | Detail |
+|---|---|---|
+| NFR-SEC-001 | **Authentication** | Tất cả protected endpoints yêu cầu JWT token hợp lệ. Áp dụng Spring Security Filter Chain. |
+| NFR-SEC-002 | **Authorization** | Phân quyền dựa trên Role-Based Access Control (RBAC). Mỗi endpoint khai báo rõ `@PreAuthorize("hasRole('...')")`. |
+| NFR-SEC-003 | **JWT Security** | JWT signed bằng RS256 (asymmetric). Access Token TTL: 15 phút. Refresh Token TTL: 7 ngày. Lưu Refresh Token blacklist vào Redis. |
+| NFR-SEC-004 | **Password Encryption** | Password lưu DB phải được hash bằng BCrypt với cost factor ≥ 12. Tuyệt đối không lưu plaintext password. |
+| NFR-SEC-005 | **Data Protection** | Response API không bao giờ trả về `password`, `passwordHash` fields. Áp dụng `@JsonIgnore` hoặc DTO mapping. |
+| NFR-SEC-006 | **Admin Isolation** | `/api/admin/**` phải được bảo vệ bằng role check. Customer nhận `403 Forbidden` nếu cố truy cập. |
+| NFR-SEC-007 | **Input Validation** | Tất cả input phải được validate ở tầng Controller (`@Valid`, Bean Validation). SQL Injection prevention qua JPA/Hibernate parameterized queries. |
+| NFR-SEC-008 | **HTTPS** | Toàn bộ API chỉ phục vụ qua HTTPS (TLS 1.2+). Không cho phép HTTP. |
+| NFR-SEC-009 | **CORS Policy** | Cấu hình CORS chặt chẽ, chỉ cho phép origin từ frontend domain đã đăng ký. |
+| NFR-SEC-010 | **Rate Limiting** | Giới hạn 100 requests/minute/IP cho public endpoints. Giới hạn 5 lần đăng nhập thất bại → tạm khóa 15 phút. |
+
+---
+
+### 4.2 Performance Requirements (NFR-PERF)
+
+| ID | Requirement | Target |
+|---|---|---|
+| NFR-PERF-001 | **API Response Time** | 95th percentile response time ≤ 200ms cho read API; ≤ 500ms cho write API dưới tải bình thường |
+| NFR-PERF-002 | **Throughput** | Hệ thống phải xử lý ≥ 1,000 concurrent requests/second cho read operations |
+| NFR-PERF-003 | **Database Optimization** | Tất cả các trường được dùng trong `WHERE`, `JOIN`, `ORDER BY` phải có Index. Sử dụng Composite Index cho multi-column queries |
+| NFR-PERF-004 | **Query Optimization** | Không sử dụng N+1 query. Sử dụng `JOIN FETCH` hoặc `@EntityGraph` trong JPA. Bật slow query log với threshold 100ms |
+| NFR-PERF-005 | **Caching Strategy** | Áp dụng Redis Cache cho: product listing, product detail, dashboard stats. Cache Invalidation khi dữ liệu thay đổi |
+| NFR-PERF-006 | **Connection Pooling** | Cấu hình HikariCP với pool size phù hợp. Min: 10, Max: 50 connections |
+| NFR-PERF-007 | **Pagination** | Mọi API trả về danh sách phải hỗ trợ Cursor-based hoặc Offset pagination. Không cho phép `getAll()` không phân trang |
+
+---
+
+### 4.3 Scalability Requirements (NFR-SCALE)
+
+| ID | Requirement | Detail |
+|---|---|---|
+| NFR-SCALE-001 | **Concurrent Users** | Hệ thống phải hỗ trợ ≥ 10,000 concurrent users không gây degradation hiệu năng |
+| NFR-SCALE-002 | **Horizontal Scaling** | Backend Spring Boot phải thiết kế stateless (JWT, no session) để hỗ trợ deploy nhiều instance sau Load Balancer |
+| NFR-SCALE-003 | **Database Scaling** | Cơ sở dữ liệu hỗ trợ Read Replica để phân tải read workload. Master DB chỉ nhận write operations |
+| NFR-SCALE-004 | **Message Queue Ready** | Các tác vụ nặng (email notification, invoice generation) phải thiết kế tách biệt, sẵn sàng tích hợp Message Queue (RabbitMQ / Kafka) trong Phase 2 |
+| NFR-SCALE-005 | **Container Ready** | Ứng dụng phải được đóng gói Docker image, sẵn sàng deploy trên Kubernetes / Docker Swarm |
+
+---
+
+### 4.4 Availability Requirements (NFR-AVAIL)
+
+| ID | Requirement | Target |
+|---|---|---|
+| NFR-AVAIL-001 | **System Uptime** | SLA ≥ 99.5% uptime (không quá 43.8 giờ downtime/năm) |
+| NFR-AVAIL-002 | **Graceful Degradation** | Khi một service component lỗi, hệ thống trả về lỗi có cấu trúc, không crash toàn bộ |
+| NFR-AVAIL-003 | **Health Check** | `GET /actuator/health` endpoint luôn sẵn sàng cho Load Balancer & monitoring |
+| NFR-AVAIL-004 | **Database Backup** | Backup database tự động hàng ngày (daily dump). Backup retention: 30 ngày |
+| NFR-AVAIL-005 | **Disaster Recovery** | RTO (Recovery Time Objective) ≤ 4 giờ. RPO (Recovery Point Objective) ≤ 24 giờ |
+
+---
+
+### 4.5 Maintainability Requirements (NFR-MAINT)
+
+| ID | Requirement | Detail |
+|---|---|---|
+| NFR-MAINT-001 | **Clean Architecture** | Áp dụng Layered Architecture: `Controller → Service → Repository`. Tuyệt đối không để business logic trong Controller hay Repository |
+| NFR-MAINT-002 | **Coding Standard** | Tuân thủ Google Java Style Guide. Đặt tên rõ nghĩa, không viết tắt tùy tiện. Max method length: 50 lines |
+| NFR-MAINT-003 | **Structured Logging** | Sử dụng SLF4J + Logback. Log format JSON (structured logging). Log levels: DEBUG (dev), INFO (staging), WARN/ERROR (prod) |
+| NFR-MAINT-004 | **Audit Logging** | Mọi thay đổi dữ liệu nhạy cảm (role change, order status, payment) phải có audit trail với `who`, `what`, `when` |
+| NFR-MAINT-005 | **API Documentation** | Toàn bộ API phải có Swagger/OpenAPI 3.0 documentation. Cập nhật tự động qua annotation |
+| NFR-MAINT-006 | **Unit Testing** | Code coverage ≥ 80% cho Service layer. Sử dụng JUnit 5 + Mockito |
+| NFR-MAINT-007 | **Error Handling** | Global Exception Handler (`@ControllerAdvice`) trả về lỗi chuẩn: `{ code, message, timestamp, path }` |
+
+---
+
+## 5. SYSTEM SCOPE
+
+### 5.1 In Scope ✅
+
+| # | Feature Area | Description |
+|---|---|---|
+| 1 | **User Authentication** | Đăng ký, đăng nhập, JWT token management, refresh token, logout |
+| 2 | **Product Catalog** | Xem, tìm kiếm, lọc, phân trang sản phẩm điện tử |
+| 3 | **Shopping Cart** | Thêm/sửa/xóa sản phẩm trong giỏ hàng, tính tổng tiền |
+| 4 | **Order Management** | Đặt hàng, xem lịch sử, cập nhật trạng thái |
+| 5 | **Payment Processing** | COD, Bank Transfer, VNPay/MoMo Gateway (basic integration) |
+| 6 | **Product CRUD (Admin)** | Staff thêm/sửa/xóa/ẩn sản phẩm qua Admin Portal |
+| 7 | **Revenue Statistics** | Báo cáo doanh thu theo ngày/tháng/năm, top sản phẩm |
+| 8 | **Role Management** | Manager cấp/thu hồi quyền cho Staff |
+| 9 | **Security** | RBAC, JWT, BCrypt, HTTPS, Rate Limiting |
+| 10 | **Admin Dashboard** | KPI tổng quan cho Staff và Manager |
+| 11 | **Category Management** | Quản lý danh mục sản phẩm (điện thoại, laptop, v.v.) |
+| 12 | **User Profile** | Customer xem và cập nhật thông tin cá nhân |
+
+### 5.2 Out of Scope ❌
+
+| # | Feature | Reason |
+|---|---|---|
+| 1 | **Mobile Application (iOS/Android)** | Chỉ Web API trong Phase 1 |
+| 2 | **Loyalty Program / Voucher** | Dự kiến Phase 2 |
+| 3 | **AI Product Recommendation** | Phức tạp, yêu cầu ML pipeline – Phase 3 |
+| 4 | **Multi-vendor Marketplace** | Ngoài phạm vi business model hiện tại |
+| 5 | **Live Chat / Customer Support** | Cần hạ tầng riêng – Phase 2 |
+| 6 | **Inventory Forecasting** | Cần data warehouse riêng |
+| 7 | **Social Login (Google, Facebook)** | OAuth2 integration – Phase 2 |
+| 8 | **Real-time Notification (WebSocket)** | Phase 2 |
+| 9 | **Export PDF/CSV Reports** | Phase 2 |
+| 10 | **Multi-language / i18n** | Phase 2 |
+| 11 | **Shipping Integration (GHN, GHTK)** | Phase 2 |
+
+---
+
+## 6. SYSTEM OVERVIEW
+
+### 6.1 High-Level Business Flow
+
+```
+[TechNova Business]
+        │
+        ▼
+[Smart E-Shop Platform]
+   ┌────┴────┐
+   │         │
+[Admin     [Customer
+ Portal]    Portal]
+   │              │
+[Staff/    [Browse → Cart
+Manager]    → Checkout → Pay]
+```
+
+### 6.2 Customer Flow
+
+```
+Guest                    System                     Database
+  │                         │                           │
+  │── Register ─────────────▶│                           │
+  │                         │── Validate + Hash PW ────▶│
+  │                         │◀─ User created ───────────│
+  │◀─ 201 Created ──────────│                           │
+  │                         │                           │
+  │── Login ────────────────▶│                           │
+  │                         │── Verify Credentials ─────▶│
+  │                         │◀─ User found ─────────────│
+  │◀─ JWT Token ────────────│                           │
+  │                         │                           │
+  │── Browse Products ───────▶│                           │
+  │                         │── Check Redis Cache ──────▶│
+  │◀─ Product List ─────────│                           │
+  │                         │                           │
+  │── Add to Cart ───────────▶│                           │
+  │                         │── Check Stock ────────────▶│
+  │◀─ Cart Updated ─────────│                           │
+  │                         │                           │
+  │── Checkout ─────────────▶│                           │
+  │                         │── Create Order ───────────▶│
+  │                         │── Deduct Inventory ────────▶│
+  │◀─ Order Confirmed ──────│                           │
+  │                         │                           │
+  │── Payment ──────────────▶│                           │
+  │                         │── Payment Gateway ─────────▶[VNPay/MoMo]
+  │◀─ Payment Result ───────│                           │
+```
+
+### 6.3 Staff Flow
+
+```
+Staff → Login to Admin Portal
+     → Authenticate (JWT với role STAFF)
+     → Access Product Management
+     → Create / Update / Delete Product
+     → Upload Product Images
+     → Logout
+```
+
+### 6.4 Manager Flow
+
+```
+Manager → Login to Admin Portal
+        → Authenticate (JWT với role MANAGER)
+        ┌─────────────────────────────────────┐
+        │  Path A: View Revenue Statistics     │
+        │  → Select period (day/month/year)    │
+        │  → View charts & KPIs               │
+        ├─────────────────────────────────────┤
+        │  Path B: Manage Staff Accounts       │
+        │  → Create Staff account             │
+        │  → Assign / Revoke roles            │
+        │  → Enable / Disable accounts        │
+        ├─────────────────────────────────────┤
+        │  Path C: Manage Orders              │
+        │  → View all orders                  │
+        │  → Update order status              │
+        └─────────────────────────────────────┘
+        → Logout
+```
+
+### 6.5 System Architecture Overview
+
+```
+[Client (Web Browser / Frontend)]
+              │ HTTPS
+              ▼
+[Load Balancer / API Gateway]
+              │
+    ┌─────────┼──────────┐
+    ▼         ▼          ▼
+[Spring   [Spring    [Spring
+ Boot 1]   Boot 2]   Boot 3]   ← Stateless instances
+    │         │          │
+    └────┬────┘──────────┘
+         │
+    ┌────┴──────────────────────┐
+    │                           │
+    ▼                           ▼
+[PostgreSQL / MySQL]       [Redis Cache]
+ (Master + Read Replica)   (Token Blacklist
+                            + Product Cache
+                            + Session Cache)
+         │
+    [Cloud Storage]
+    (Product Images)
+```
+
+---
+
+## 7. USE CASE DESIGN
+
+---
+
+### UC-001: User Registration
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | User Registration |
+| **Actor** | Guest |
+| **Pre-condition** | Guest chưa có tài khoản; hệ thống đang hoạt động |
+| **Trigger** | Guest truy cập trang Đăng ký và submit form |
+
+**Main Flow:**
+1. Guest truy cập endpoint `POST /api/auth/register`
+2. Guest nhập: `fullName`, `email`, `password`, `confirmPassword`, `phone`, `address`
+3. Hệ thống validate input (format email, độ dài password, số điện thoại)
+4. Hệ thống kiểm tra email đã tồn tại trong DB chưa
+5. Hệ thống hash password bằng BCrypt
+6. Hệ thống tạo record User mới với role `CUSTOMER`
+7. Hệ thống trả về `201 Created` + thông tin user (không có password)
+
+**Alternative Flow:**
+- **AF-001** (Email đã tồn tại): Bước 4 → Hệ thống trả về `409 Conflict`
+- **AF-002** (Dữ liệu không hợp lệ): Bước 3 → Hệ thống trả về `400 Bad Request` với danh sách lỗi validation
+- **AF-003** (Password và confirmPassword không khớp): Bước 3 → `400 Bad Request`
+
+**Post-condition:** User record được tạo trong DB với trạng thái `ACTIVE`, role `CUSTOMER`
+
+---
+
+### UC-002: User Login
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | User Login |
+| **Actor** | Customer, Staff, Manager |
+| **Pre-condition** | User đã có tài khoản, tài khoản đang `ACTIVE` |
+| **Trigger** | User submit form đăng nhập |
+
+**Main Flow:**
+1. User gọi `POST /api/auth/login` với `{ email, password }`
+2. Hệ thống tìm User theo email trong DB
+3. Hệ thống so sánh password với BCrypt hash
+4. Xác thực thành công → hệ thống generate JWT Access Token (15 phút) và Refresh Token (7 ngày)
+5. Lưu Refresh Token vào Redis với TTL
+6. Trả về `200 OK` với `{ accessToken, refreshToken, expiresIn, userInfo }`
+
+**Alternative Flow:**
+- **AF-001** (Email không tồn tại): Bước 2 → Trả về `401 Unauthorized` (không tiết lộ email hay password sai)
+- **AF-002** (Sai password): Bước 3 → Tăng `failedAttempts` counter. Nếu ≥ 5 → khóa account 15 phút → `401`
+- **AF-003** (Tài khoản bị khóa): Bước 2 → `403 Forbidden` + thông báo rõ lý do
+
+**Post-condition:** User nhận JWT tokens, có thể truy cập các protected endpoints tương ứng với role
+
+---
+
+### UC-003: View & Search Product
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | View and Search Product |
+| **Actor** | Guest, Customer |
+| **Pre-condition** | Hệ thống đang hoạt động; có ít nhất 1 sản phẩm trong DB |
+| **Trigger** | User truy cập trang sản phẩm hoặc nhập từ khóa tìm kiếm |
+
+**Main Flow:**
+1. User gọi `GET /api/products` hoặc `GET /api/products/search?q={keyword}`
+2. Hệ thống kiểm tra Redis cache
+3. Cache hit → trả về dữ liệu từ cache
+4. Cache miss → truy vấn DB với filter/search conditions, áp dụng pagination
+5. Lưu kết quả vào Redis cache (TTL: 5 phút)
+6. Trả về `200 OK` với danh sách sản phẩm + pagination metadata
+
+**Alternative Flow:**
+- **AF-001** (Không tìm thấy kết quả): Bước 4 → `200 OK` với `data: [], total: 0`
+- **AF-002** (DB lỗi): Bước 4 → `503 Service Unavailable`
+
+**Post-condition:** User nhận danh sách sản phẩm phù hợp với search/filter criteria
+
+---
+
+### UC-004: Shopping Cart Management
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | Shopping Cart Management |
+| **Actor** | Customer |
+| **Pre-condition** | Customer đã đăng nhập (JWT hợp lệ); sản phẩm tồn tại và còn hàng |
+| **Trigger** | Customer bấm "Thêm vào giỏ hàng" |
+
+**Main Flow:**
+1. Customer gọi `POST /api/cart/items` với `{ productId, quantity }`
+2. Hệ thống validate JWT và xác định Customer
+3. Hệ thống kiểm tra sản phẩm tồn tại và số lượng tồn kho
+4. Nếu sản phẩm đã có trong giỏ → tăng quantity
+5. Nếu chưa có → thêm mới vào giỏ
+6. Tính lại tổng tiền giỏ hàng
+7. Trả về `200 OK` với trạng thái giỏ hàng mới
+
+**Alternative Flow:**
+- **AF-001** (Số lượng yêu cầu > tồn kho): Bước 3 → `400 Bad Request` với `INSUFFICIENT_STOCK`
+- **AF-002** (Sản phẩm không tồn tại): Bước 3 → `404 Not Found`
+- **AF-003** (Token hết hạn): Bước 2 → `401 Unauthorized`
+
+**Post-condition:** Giỏ hàng của Customer được cập nhật trong DB
+
+---
+
+### UC-005: Checkout & Place Order
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | Checkout and Place Order |
+| **Actor** | Customer |
+| **Pre-condition** | Customer đã đăng nhập; giỏ hàng không rỗng; sản phẩm còn đủ hàng |
+| **Trigger** | Customer bấm "Đặt hàng" |
+
+**Main Flow:**
+1. Customer gọi `POST /api/orders` với `{ shippingAddress, paymentMethod }`
+2. Hệ thống lấy giỏ hàng của Customer
+3. Hệ thống kiểm tra lại tồn kho của TẤT CẢ sản phẩm (concurrent lock)
+4. Bắt đầu database transaction
+5. Tạo Order record với status `PENDING_PAYMENT`
+6. Tạo OrderItem records
+7. Deduct inventory cho từng sản phẩm
+8. Xóa giỏ hàng
+9. Commit transaction
+10. Khởi tạo payment flow theo `paymentMethod`
+11. Trả về `201 Created` với `orderId` và payment instructions
+
+**Alternative Flow:**
+- **AF-001** (Hết hàng sau khi check): Bước 3 → Rollback, trả về `409 Conflict` với sản phẩm hết hàng
+- **AF-002** (Transaction thất bại): Bước 4-8 → Rollback toàn bộ, `500 Internal Server Error`
+
+**Post-condition:** Order được tạo, inventory được deduct, giỏ hàng được xóa
+
+---
+
+### UC-006: Product CRUD (Staff)
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | Product CRUD Management |
+| **Actor** | Staff, Manager |
+| **Pre-condition** | Actor đã đăng nhập với role `STAFF` hoặc `MANAGER` |
+| **Trigger** | Staff/Manager truy cập Admin Product Management |
+
+**Main Flow (Create):**
+1. Staff gọi `POST /api/admin/products` với thông tin sản phẩm
+2. Hệ thống kiểm tra role (`STAFF` hoặc `MANAGER`)
+3. Validate input (tên, giá, danh mục bắt buộc)
+4. Upload hình ảnh lên Cloud Storage (nếu có)
+5. Lưu sản phẩm vào DB
+6. Invalidate product listing cache (Redis)
+7. Trả về `201 Created` với thông tin sản phẩm mới
+
+**Alternative Flow:**
+- **AF-001** (Role không đủ quyền): Bước 2 → `403 Forbidden`
+- **AF-002** (Validation fail): Bước 3 → `400 Bad Request`
+
+**Post-condition:** Sản phẩm mới được lưu vào DB và hiển thị cho khách hàng
+
+---
+
+### UC-007: Revenue Statistics (Manager)
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | View Revenue Statistics |
+| **Actor** | Manager |
+| **Pre-condition** | Actor đã đăng nhập với role `MANAGER`; có dữ liệu đơn hàng trong DB |
+| **Trigger** | Manager truy cập màn hình thống kê |
+
+**Main Flow:**
+1. Manager gọi `GET /api/admin/statistics/revenue?period=monthly&year=2025`
+2. Hệ thống kiểm tra role `MANAGER`
+3. Hệ thống truy vấn DB tính toán doanh thu theo period đã chọn
+4. Trả về `200 OK` với dữ liệu doanh thu theo từng mốc thời gian
+
+**Alternative Flow:**
+- **AF-001** (Role STAFF cố truy cập): Bước 2 → `403 Forbidden`
+- **AF-002** (Không có dữ liệu trong period): Bước 3 → `200 OK` với `data: []`
+
+**Post-condition:** Manager nhận dữ liệu thống kê chính xác
+
+---
+
+### UC-008: Role Management (Manager)
+
+| Field | Detail |
+|---|---|
+| **Use Case Name** | Role and Staff Account Management |
+| **Actor** | Manager |
+| **Pre-condition** | Actor đã đăng nhập với role `MANAGER` |
+| **Trigger** | Manager truy cập Staff Management trong Admin Portal |
+
+**Main Flow:**
+1. Manager gọi `PUT /api/admin/users/{id}/role` với `{ role: "STAFF" }`
+2. Hệ thống kiểm tra role `MANAGER`
+3. Hệ thống kiểm tra target user tồn tại
+4. Hệ thống kiểm tra Manager không tự thay đổi role của chính mình
+5. Cập nhật role trong DB
+6. Tạo audit log record
+7. Trả về `200 OK`
+
+**Alternative Flow:**
+- **AF-001** (Manager tự thay đổi role của mình): Bước 4 → `400 Bad Request`
+- **AF-002** (Target user không tồn tại): Bước 3 → `404 Not Found`
+
+**Post-condition:** Role của Staff được cập nhật, audit log được ghi
+
+---
+
+## 8. UML USE CASE DIAGRAM
+
+```mermaid
+graph TD
+    subgraph ACTORS["🎭 ACTORS"]
+        G(["👤 Guest"])
+        C(["🛒 Customer"])
+        S(["👨‍💼 Staff"])
+        M(["👔 Manager"])
+        SYS(["⚙️ System"])
+    end
+
+    subgraph PUBLIC["🌐 Public Portal"]
+        UC_REG["📝 UC-001\nUser Registration"]
+        UC_LOGIN["🔐 UC-002\nUser Login"]
+        UC_VIEW["👁️ UC-004\nView Product"]
+        UC_SEARCH["🔍 UC-005\nSearch Product"]
+    end
+
+    subgraph CUSTOMER_ZONE["🛍️ Customer Zone (Requires Login)"]
+        UC_CART["🛒 UC-006\nShopping Cart"]
+        UC_CHECKOUT["💳 UC-007\nCheckout"]
+        UC_ORDER["📦 UC-008\nView My Orders"]
+        UC_PAY["💰 UC-009\nPayment Processing"]
+        UC_PROFILE["👤 Manage Profile"]
+    end
+
+    subgraph ADMIN["🔒 Admin Portal (Staff & Manager Only)"]
+        UC_PRODUCT["📦 UC-010\nProduct CRUD"]
+        UC_DASHBOARD["📊 UC-011\nAdmin Dashboard"]
+        UC_STATS["📈 UC-012\nRevenue Statistics"]
+        UC_ROLE["🔑 UC-013\nRole Management"]
+        UC_ORDERS_ADMIN["📋 Manage All Orders"]
+    end
+
+    %% Guest connections
+    G --> UC_REG
+    G --> UC_LOGIN
+    G --> UC_VIEW
+    G --> UC_SEARCH
+
+    %% Customer inherits Guest + more
+    C --> UC_VIEW
+    C --> UC_SEARCH
+    C --> UC_CART
+    C --> UC_CHECKOUT
+    C --> UC_ORDER
+    C --> UC_PAY
+    C --> UC_PROFILE
+
+    %% Staff connections
+    S --> UC_LOGIN
+    S --> UC_PRODUCT
+    S --> UC_DASHBOARD
+
+    %% Manager inherits Staff + more
+    M --> UC_LOGIN
+    M --> UC_PRODUCT
+    M --> UC_DASHBOARD
+    M --> UC_STATS
+    M --> UC_ROLE
+    M --> UC_ORDERS_ADMIN
+
+    %% System connections
+    SYS --> UC_PAY
+
+    %% Relationships
+    UC_CHECKOUT -->|"«include»"| UC_CART
+    UC_CHECKOUT -->|"«include»"| UC_PAY
+    UC_PAY -->|"«extend»\n[payment success]"| UC_ORDER
+
+    classDef actor fill:#4A90D9,stroke:#2c5f8a,color:white,rx:50
+    classDef usecase fill:#2D2D2D,stroke:#555,color:#eee
+    classDef public fill:#1a3a1a,stroke:#2d7a2d
+    classDef customer fill:#1a1a3a,stroke:#2d2d7a
+    classDef admin fill:#3a1a1a,stroke:#7a2d2d
+
+    class G,C,S,M,SYS actor
+    class PUBLIC public
+    class CUSTOMER_ZONE customer
+    class ADMIN admin
+```
+
+---
+
+## APPENDIX A: API ENDPOINT SUMMARY
+
+| Method | Endpoint | Actor | Description |
+|---|---|---|---|
+| POST | `/api/auth/register` | Guest | Đăng ký tài khoản |
+| POST | `/api/auth/login` | All | Đăng nhập |
+| POST | `/api/auth/refresh` | All | Làm mới token |
+| POST | `/api/auth/logout` | Auth | Đăng xuất |
+| GET | `/api/products` | Public | Danh sách sản phẩm |
+| GET | `/api/products/{id}` | Public | Chi tiết sản phẩm |
+| GET | `/api/products/search` | Public | Tìm kiếm sản phẩm |
+| GET | `/api/cart` | Customer | Xem giỏ hàng |
+| POST | `/api/cart/items` | Customer | Thêm vào giỏ |
+| PUT | `/api/cart/items/{id}` | Customer | Cập nhật số lượng |
+| DELETE | `/api/cart/items/{id}` | Customer | Xóa khỏi giỏ |
+| POST | `/api/orders` | Customer | Đặt hàng |
+| GET | `/api/orders` | Customer | Lịch sử đơn hàng |
+| GET | `/api/orders/{id}` | Customer | Chi tiết đơn hàng |
+| POST | `/api/admin/products` | Staff, Manager | Tạo sản phẩm |
+| PUT | `/api/admin/products/{id}` | Staff, Manager | Cập nhật sản phẩm |
+| DELETE | `/api/admin/products/{id}` | Staff, Manager | Xóa sản phẩm |
+| GET | `/api/admin/dashboard/summary` | Staff, Manager | Dashboard KPIs |
+| GET | `/api/admin/statistics/revenue` | Manager | Thống kê doanh thu |
+| GET | `/api/admin/statistics/top-products` | Manager | Top sản phẩm |
+| GET | `/api/admin/users` | Manager | Danh sách staff |
+| POST | `/api/admin/users` | Manager | Tạo tài khoản staff |
+| PUT | `/api/admin/users/{id}/role` | Manager | Phân quyền |
+| PUT | `/api/admin/users/{id}/status` | Manager | Kích hoạt/khóa tài khoản |
+| GET | `/api/admin/orders` | Manager | Tất cả đơn hàng |
+| PUT | `/api/admin/orders/{id}/status` | Manager | Cập nhật trạng thái đơn |
+| GET | `/actuator/health` | System | Health Check |
+
+---
+
+## APPENDIX B: DATA MODEL OVERVIEW
+
+```
+User (id, fullName, email, passwordHash, phone, address, role, status, createdAt)
+     │
+     ├── Cart (id, userId, createdAt, updatedAt)
+     │     └── CartItem (id, cartId, productId, quantity)
+     │
+     └── Order (id, userId, totalAmount, status, shippingAddress, paymentMethod, createdAt)
+           └── OrderItem (id, orderId, productId, productName, price, quantity)
+
+Product (id, name, description, price, stockQuantity, imageUrl, categoryId, isDeleted, createdAt, updatedAt)
+         └── Category (id, name, description)
+
+Payment (id, orderId, amount, method, status, transactionId, createdAt)
+
+AuditLog (id, userId, action, entityType, entityId, oldValue, newValue, createdAt)
+```
+
+---
+
+## APPENDIX C: PRIORITY LEGEND
+
+| Priority | Symbol | Meaning |
+|---|---|---|
+| Must Have | 🔴 | Bắt buộc – không có là hệ thống không hoạt động |
+| Should Have | 🟡 | Quan trọng – có trong Phase 1 nếu đủ thời gian |
+| Could Have | 🟢 | Nice to have – Phase 2 |
+| Won't Have | ⚪ | Out of scope |
+
+---
+
+*Document Version: 1.0 | Status: Draft | Author: Senior BA | Date: 2026-06-30*
+*Next Review: 2026-07-07 | Target Tech Stack: Spring Boot 3.x + PostgreSQL + Redis*
